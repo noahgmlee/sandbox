@@ -1,0 +1,5 @@
+custom_ip/obj_dir
+.Xil/
+devicetree/sdt_out/
+devicetree/overlay/*.dtbo
+fpga/fpga*

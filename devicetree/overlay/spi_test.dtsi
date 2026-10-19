@@ -1,0 +1,20 @@
+/dts-v1/;
+/plugin/;
+
+&spi1 {
+	status = "okay";
+	num-cs = <3>;
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/* tpm@0 left untouched/enabled -- it's hardwired to CS0, and our
+	   custom device now uses CS1 (SS1), a separate physical chip-select
+	   line, so there's no more conflict/bus-contention with the onboard
+	   TPM. */
+
+	spidev@1 {
+		compatible = "rohm,dh2228fv";
+		reg = <1>;
+		spi-max-frequency = <1000000>;
+	};
+};
