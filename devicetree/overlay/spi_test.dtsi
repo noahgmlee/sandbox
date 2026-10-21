@@ -7,14 +7,53 @@
 	#address-cells = <1>;
 	#size-cells = <0>;
 
-	/* tpm@0 left untouched/enabled -- it's hardwired to CS0, and our
-	   custom device now uses CS1 (SS1), a separate physical chip-select
-	   line, so there's no more conflict/bus-contention with the onboard
-	   TPM. */
+	/* Fully disable tpm@0 at the devicetree level (not just a runtime
+	   driver unbind) -- this is a decisive isolation test to rule out
+	   TPM electrical bus interference on CS1. Unbinding only the Linux
+	   driver (tried previously) doesn't change the TPM chip's actual
+	   hardware tri-state behavior; it's purely a software-side no-op as
+	   far as the chip's electrical state goes. Disabling the node here
+	   means the PS never even attempts a CS0 transfer at all during
+	   boot/probe, so there's no ambiguity about whether ss0_o_n toggled
+	   or the TPM was ever addressed. */
+	tpm@0 {
+		reg = <0>;
+		status = "disabled";
+	};
 
 	spidev@1 {
 		compatible = "rohm,dh2228fv";
 		reg = <1>;
 		spi-max-frequency = <1000000>;
+	};
+};
+
+/* Our minimal &spi1-only overlay never brought in the PL fabric clock /
+   AXI-firewall ("decouple") bridge nodes that Xilinx's own sdtgen-generated
+   pl.dtsi defines for the dynamic region (devicetree/sdt_out/pl.dtsi,
+   node amba_pl/clocking0 + amba_pl/afi0). Without these, `xmutil loadapp`
+   can leave the PL's clock/reset bridge sequencing incomplete -- the custom
+   IP's rst_n (tied to pl_resetn0, which is itself derived from this fclk
+   domain) could stay stuck permanently asserted even though the raw PS->PL
+   clock source (CRL_APB PL0_REF_CTRL, confirmed CLKACT=1 by default) is
+   already running. Re-declaring these under &amba_pl here merges them into
+   the base platform's existing amba_pl node so they're requested/enabled
+   automatically on every loadapp, instead of needing a manual fixup. */
+&amba_pl {
+	clocking0: clocking0 {
+		compatible = "xlnx,fclk";
+		status = "okay";
+		assigned-clocks = <&zynqmp_clk 71>;
+		assigned-clock-rates = <99999001>;
+		#clock-cells = <0>;
+		clock-output-names = "fabric_clk";
+		clocks = <&zynqmp_clk 71>;
+	};
+
+	afi0: afi0 {
+		status = "okay";
+		compatible = "xlnx,afi-fpga";
+		resets = <&zynqmp_reset 116>, <&zynqmp_reset 117>, <&zynqmp_reset 118>, <&zynqmp_reset 119>;
+		config-afi = <0 0>, <1 0>, <2 0>, <3 0>, <4 0>, <5 0>, <6 0>, <7 0>, <8 0>, <9 0>, <10 0>, <11 0>, <12 0>, <13 0>, <14 0xa00>, <15 0x000>;
 	};
 };

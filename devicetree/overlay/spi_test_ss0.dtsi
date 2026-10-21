@@ -1,0 +1,27 @@
+/dts-v1/;
+/plugin/;
+
+/* Minimal bitstream-only overlay for the SS0 baseline test. Deliberately
+   does NOT widen num-cs or add a spidev@1 child -- we want the stock
+   num-cs=1 devicetree state so we can isolate whether the num-cs=3
+   widening hack itself is responsible for the frozen-constant RX bug,
+   independent of which chip-select the custom IP is wired to. */
+&spi1 {
+	status = "okay";
+
+	/* TPM is physically wired to the same ss0_o_n chip-select line
+	   the custom IP now uses. Disable it at the devicetree level so
+	   it doesn't get selected/drive MISO alongside the custom IP. */
+	tpm@0 {
+		reg = <0>;
+		status = "disabled";
+	};
+
+	/* Replacement child node at the same reg=0 (CS0) so the kernel
+	   actually creates a spidev device file for us to open. */
+	spidev@0 {
+		compatible = "rohm,dh2228fv";
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+	};
+};

@@ -3,8 +3,10 @@
 Quick smoke test for the custom PL SPI slave (spi.sv), driven by the
 Zynq UltraScale+ PS SPI1 controller (EMIO) acting as master.
 Appears on Linux as /dev/spidev2.1 (bus numbering assigned by the kernel,
-not the devicetree &spi1 label). Now on CS1 (SS1) -- moved off CS0 to avoid
-bus contention with the onboard TPM, which is hardwired to CS0.
+not the devicetree &spi1 label). Lives on CS1 (SS1) -- NOT CS0, which is
+physically hardwired to the onboard TPM. Devicetree disables tpm@0 as
+well (overlay/spi_test.dtsi) so there's no ambiguity about which device
+is being addressed.
 
 Talks directly to the spidev kernel ABI via ioctl (no 'spidev' pip package
 needed -- avoids native-build headaches on boards without python3-dev/pip
@@ -18,8 +20,8 @@ import fcntl
 import os
 import struct
 
-DEV = "/dev/spidev2.1"
-SPI_SPEED_HZ = 30_000_000
+DEV = "/dev/spidev2.1"  # CS1 (SS1) -- the only CS this project should ever use
+SPI_SPEED_HZ = 10_000_000
 BITS_PER_WORD = 8
 
 # --- spidev ioctl ABI (linux/spi/spidev.h) ---
@@ -107,15 +109,15 @@ def main():
     fd = os.open(DEV, os.O_RDWR)
     try:
         tx = [0xDE, 0xAD]
-        for mode in range(4):
-            set_mode(fd, mode)
-            dump_spi1_regs(f"mode {mode} BEFORE")
-            rx = spi_xfer(fd, tx)
-            dump_spi1_regs(f"mode {mode} AFTER ")
-            print(f"--- mode {mode} (CPOL={mode >> 1}, CPHA={mode & 1}) ---")
-            print(f"TX: {[hex(b) for b in tx]}")
-            print(f"RX: {[hex(b) for b in rx]}")
-            print(f"RX (binary): {' '.join(f'{b:08b}' for b in rx)}")
+        mode = 0  # CPOL=0, CPHA=0 -- clock idles low, data sampled on the rising (positive) edge
+        set_mode(fd, mode)
+        dump_spi1_regs("BEFORE")
+        rx = spi_xfer(fd, tx)
+        dump_spi1_regs("AFTER ")
+        print(f"--- mode {mode} (CPOL={mode >> 1}, CPHA={mode & 1}) ---")
+        print(f"TX: {[hex(b) for b in tx]}")
+        print(f"RX: {[hex(b) for b in rx]}")
+        print(f"RX (binary): {' '.join(f'{b:08b}' for b in rx)}")
     finally:
         os.close(fd)
 
