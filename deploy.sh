@@ -37,12 +37,22 @@ scp "$APP_DIR/spi_test.bit" "$APP_DIR/spi_test.dtbo" "$APP_DIR/shell.json" \
 scp "$PYTHON_DIR"/*.py "$TARGET:$REMOTE_PYTHON_DIR/"
 
 echo "==> Installing app bundle and reloading"
+# cdns-spi reads the SPI1 master's num-cs (chip-select count) from the
+# devicetree only once, at driver probe time -- it does NOT re-read it when
+# our spi_test overlay later widens num-cs (e.g. 1 -> 3 to allow cs1). So an
+# overlay-only num-cs change silently has no effect on an already-bound
+# master and spidev@1 registration fails with "cs1 >= max 1". Unbinding the
+# driver before loadapp and rebinding it after forces a fresh probe that
+# picks up the overlay's updated num-cs, so the new chip-select actually
+# becomes available.
 ssh "$TARGET" "
     set -e
+    sudo sh -c 'echo ff050000.spi > /sys/bus/platform/drivers/cdns-spi/unbind' 2>&1 || true
     sudo xmutil unloadapp 2>&1 || true
     sudo mkdir -p $REMOTE_APP_DIR
     sudo cp $REMOTE_STAGING/spi_test.bit $REMOTE_STAGING/spi_test.dtbo $REMOTE_STAGING/shell.json $REMOTE_APP_DIR/
     sudo xmutil loadapp spi_test
+    sudo sh -c 'echo ff050000.spi > /sys/bus/platform/drivers/cdns-spi/bind'
 "
 
 echo "==> Re-applying SPI1 MISO MIO-mux fix"

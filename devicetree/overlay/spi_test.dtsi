@@ -1,6 +1,15 @@
 /dts-v1/;
 /plugin/;
 
+/* Tells the kernel's fpga-region driver to program the PL with this
+   bitstream when the overlay is applied. dfx-mgr (xmutil loadapp) only
+   stages the bundle and applies this overlay -- without firmware-name here
+   the PL is never reprogrammed and keeps running whatever was loaded before
+   (the k26 starter design after a cold boot). */
+&fpga_full {
+	firmware-name = "spi_test.bit";
+};
+
 &spi1 {
 	status = "okay";
 	num-cs = <3>;
