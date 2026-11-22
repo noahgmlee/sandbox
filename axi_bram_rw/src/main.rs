@@ -1,126 +1,120 @@
-//! Raw /dev/mem read/write tool for the AXI BRAM at 0xA000_0000 on the KR260.
-//!
-//! The BRAM controller's AXI slave port is configured with a 128-bit data
-//! width, but that only describes the bus width between the AXI interconnect
-//! and the controller/BRAM. The PS's AXI interconnect (Vivado auto-inserted
-//! SmartConnect/width-converter) handles narrowing that down to whatever
-//! width the bus master (us, via mmap) issues, so plain 32-bit loads/stores
-//! work fine here - no need to assemble 128-bit transactions in software.
-//!
-//! Usage:
-//!   axi_bram_rw read  <offset_hex>
-//!   axi_bram_rw write <offset_hex> <value_hex>
-//!
-//! Requires root (or CAP_SYS_RAWIO) to open /dev/mem, and the kernel must not
-//! have CONFIG_STRICT_DEVMEM restricting this physical range.
+mod devmem;
+mod spi;
 
 use std::env;
-use std::fs::OpenOptions;
-use std::os::unix::io::AsRawFd;
-use std::process::exit;
-use std::ptr;
+use std::process;
 
-const AXI_BRAM_BASE: u64 = 0xA000_0000;
-const MAP_SIZE: usize = 0x1000; // one page; bump if your BRAM is bigger than 4KB
+fn usage() -> &'static str {
+    "usage:
+  axi_bram_rw devmem read  <byte_offset_hex>
+  axi_bram_rw devmem read8 <byte_offset_hex>
+  axi_bram_rw devmem write <aligned_offset_hex> <value_hex>
+  axi_bram_rw spi read  <byte_address_hex>
+  axi_bram_rw spi write <byte_address_hex> <byte_hex>
 
-struct MappedMem {
-    base: *mut u8,
+Legacy devmem aliases:
+  axi_bram_rw read  <aligned_offset_hex>
+  axi_bram_rw write <aligned_offset_hex> <value_hex>"
 }
 
-impl MappedMem {
-    fn open(phys_addr: u64) -> MappedMem {
-        let page_mask = 0xFFF;
-        let page_base = phys_addr & !page_mask;
-        let page_offset = (phys_addr & page_mask) as usize;
+fn parse_hex(value: &str) -> Result<u64, String> {
+    let digits = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+        .unwrap_or(value);
+    if digits.is_empty() {
+        return Err(format!("invalid hex value: {value}"));
+    }
+    u64::from_str_radix(digits, 16).map_err(|_| format!("invalid hex value: {value}"))
+}
 
-        let mem = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open("/dev/mem")
-            .unwrap_or_else(|e| {
-                eprintln!("failed to open /dev/mem: {e} (are you root?)");
-                exit(1);
-            });
+fn parse_u32(value: &str) -> Result<u32, String> {
+    u32::try_from(parse_hex(value)?).map_err(|_| format!("value does not fit in 32 bits: {value}"))
+}
 
-        let map = unsafe {
-            libc::mmap(
-                ptr::null_mut(),
-                MAP_SIZE,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_SHARED,
-                mem.as_raw_fd(),
-                page_base as libc::off_t,
-            )
-        };
+fn run() -> Result<(), String> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.is_empty() {
+        return Err(usage().to_string());
+    }
 
-        if map == libc::MAP_FAILED {
-            eprintln!("mmap failed (errno {})", std::io::Error::last_os_error());
-            exit(1);
+    let (transport, operation, rest) = if args[0] == "spi" || args[0] == "devmem" {
+        if args.len() < 2 {
+            return Err(usage().to_string());
         }
+        (args[0].as_str(), args[1].as_str(), &args[2..])
+    } else {
+        ("devmem", args[0].as_str(), &args[1..])
+    };
 
-        MappedMem {
-            base: unsafe { (map as *mut u8).add(page_offset) },
+    match (transport, operation, rest) {
+        ("devmem", "read", [offset]) => {
+            let offset = parse_hex(offset)?;
+            let value = devmem::read32(offset).map_err(|error| error.to_string())?;
+            println!(
+                "[0x{:08X}] = 0x{:08X}",
+                devmem::AXI_BRAM_BASE + offset,
+                value
+            );
         }
-    }
-
-    unsafe fn read32(&self, offset: usize) -> u32 {
-        let ptr = self.base.add(offset) as *mut u32;
-        ptr.read_volatile()
-    }
-
-    unsafe fn write32(&self, offset: usize, val: u32) {
-        let ptr = self.base.add(offset) as *mut u32;
-        ptr.write_volatile(val);
-    }
-}
-
-impl Drop for MappedMem {
-    fn drop(&mut self) {
-        // base was offset within the page; unmap using the page-aligned pointer/size.
-        let page_base = ((self.base as usize) & !0xFFF) as *mut libc::c_void;
-        unsafe {
-            libc::munmap(page_base, MAP_SIZE);
+        ("devmem", "read8", [offset]) => {
+            let offset = parse_hex(offset)?;
+            let value = devmem::read8(offset).map_err(|error| error.to_string())?;
+            println!(
+                "[0x{:08X}] = 0x{:02X}",
+                devmem::AXI_BRAM_BASE + offset,
+                value
+            );
         }
+        ("devmem", "write", [offset, value]) => {
+            let offset = parse_hex(offset)?;
+            let value = parse_u32(value)?;
+            devmem::write32(offset, value).map_err(|error| error.to_string())?;
+            println!(
+                "wrote 0x{value:08X} to [0x{:08X}]",
+                devmem::AXI_BRAM_BASE + offset
+            );
+        }
+        ("spi", "read", [address]) => {
+            let address = u16::try_from(parse_hex(address)?)
+                .map_err(|_| format!("SPI address exceeds 0x{:04X}", spi::MAX_ADDRESS))?;
+            let value = spi::read_byte(address).map_err(|error| error.to_string())?;
+            println!("[0x{address:04X}] = 0x{value:02X} (SPI)");
+        }
+        ("spi", "write", [address, value]) => {
+            let address = u16::try_from(parse_hex(address)?)
+                .map_err(|_| format!("SPI address exceeds 0x{:04X}", spi::MAX_ADDRESS))?;
+            let value = u8::try_from(parse_hex(value)?)
+                .map_err(|_| format!("byte value does not fit in 8 bits: {value}"))?;
+            spi::write_byte(address, value).map_err(|error| error.to_string())?;
+            println!("wrote 0x{value:02X} to byte address 0x{address:04X} (SPI)");
+        }
+        _ => return Err(usage().to_string()),
     }
-}
 
-fn parse_hex(s: &str) -> u64 {
-    let s = s.trim_start_matches("0x").trim_start_matches("0X");
-    u64::from_str_radix(s, 16).unwrap_or_else(|_| {
-        eprintln!("invalid hex value: {s}");
-        exit(1);
-    })
-}
-
-fn usage() -> ! {
-    eprintln!("usage:");
-    eprintln!("  axi_bram_rw read  <offset_hex>");
-    eprintln!("  axi_bram_rw write <offset_hex> <value_hex>");
-    exit(1);
+    Ok(())
 }
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
-    if args.len() < 3 {
-        usage();
+    if let Err(error) = run() {
+        eprintln!("{error}");
+        process::exit(2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_hex;
+
+    #[test]
+    fn parses_hex_with_or_without_prefix() {
+        assert_eq!(parse_hex("0xA05").unwrap(), 0xA05);
+        assert_eq!(parse_hex("a05").unwrap(), 0xA05);
     }
 
-    let offset = parse_hex(&args[2]) as usize;
-    let mem = MappedMem::open(AXI_BRAM_BASE);
-
-    match args[1].as_str() {
-        "read" => {
-            let val = unsafe { mem.read32(offset) };
-            println!("[0x{:08X}] = 0x{:08X}", AXI_BRAM_BASE as usize + offset, val);
-        }
-        "write" => {
-            if args.len() < 4 {
-                usage();
-            }
-            let val = parse_hex(&args[3]) as u32;
-            unsafe { mem.write32(offset, val) };
-            println!("wrote 0x{:08X} to [0x{:08X}]", val, AXI_BRAM_BASE as usize + offset);
-        }
-        _ => usage(),
+    #[test]
+    fn rejects_empty_or_invalid_hex() {
+        assert!(parse_hex("0x").is_err());
+        assert!(parse_hex("xyz").is_err());
     }
 }

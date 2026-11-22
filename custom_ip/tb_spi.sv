@@ -1,53 +1,144 @@
+`timescale 1ns/1ps
+
 module tb_spi;
+   localparam integer SPI_HALF = 50;
 
-   reg rst_n;
-   reg mosi;
-   reg clk;
-   reg cs_n;
-   wire miso;
+   logic        rst_n;
+   logic        mosi;
+   logic        spi_clk;
+   logic        sys_clk;
+   logic        cs_n;
+   wire [31:0]  bram_rd;
+   wire [31:0]  addr;
+   wire [31:0]  wr_data;
+   wire [3:0]   wr_en;
+   wire         ram_en;
+   wire         miso;
+   wire [31:0]  mock_read_count;
+   wire [31:0]  mock_write_count;
+   wire [31:0]  last_write_addr;
+   wire [31:0]  last_write_data;
+   wire [3:0]   last_write_web;
 
-   // instantiate the device under test
+   logic [7:0] rx;
+   logic [15:0] header;
+
    spi_device dut (
-      .rst_n (rst_n),
-      .mosi  (mosi),
-      .clk   (clk),
-      .cs_n  (cs_n),
-      .miso  (miso)
+      .rst_n   (rst_n),
+      .mosi    (mosi),
+      .spi_clk (spi_clk),
+      .cs_n    (cs_n),
+      .sys_clk (sys_clk),
+      .bram_rd (bram_rd),
+      .addr    (addr),
+      .wr_data (wr_data),
+      .wr_en   (wr_en),
+      .ram_en  (ram_en),
+      .miso    (miso)
    );
 
-   // free-running clock, 10 time-unit period
-   initial clk = 1'b0;
-   always #5 clk = ~clk;
+   mock_bram ram (
+      .clk             (sys_clk),
+      .rst_n           (rst_n),
+      .en              (ram_en),
+      .addr            (addr),
+      .din             (wr_data),
+      .web             (wr_en),
+      .dout            (bram_rd),
+      .read_count      (mock_read_count),
+      .write_count     (mock_write_count),
+      .last_write_addr (last_write_addr),
+      .last_write_data (last_write_data),
+      .last_write_web  (last_write_web)
+   );
+
+   initial sys_clk = 1'b0;
+   always #5 sys_clk = ~sys_clk;
+
+   task automatic spi_xfer_byte(input logic [7:0] tx, output logic [7:0] rx_byte);
+      integer bit_index;
+      begin
+         rx_byte = 8'h00;
+         for (bit_index = 7; bit_index >= 0; bit_index = bit_index - 1) begin
+            mosi = tx[bit_index];
+            #SPI_HALF;
+            rx_byte[bit_index] = miso;
+            spi_clk = 1'b1;
+            #SPI_HALF;
+            spi_clk = 1'b0;
+         end
+      end
+   endtask
+
+   task automatic start_frame;
+      begin
+         cs_n = 1'b0;
+         #1;
+      end
+   endtask
+
+   task automatic end_frame;
+      begin
+         #1;
+         cs_n = 1'b1;
+         #1;
+      end
+   endtask
 
    initial begin
-      // optional waveform dump (requires verilating with --trace)
-      $dumpfile("tb_spi.vcd");
+      $dumpfile("obj_dir/tb_spi.vcd");
       $dumpvars(0, tb_spi);
 
-      // start in reset, deselected
       rst_n = 1'b0;
-      cs_n  = 1'b1;
-      mosi  = 1'b0;
-      #12;
-
-      // release reset
-      rst_n = 1'b1;
-      #10;
-
-      // select the slave
-      cs_n = 1'b0;
-      #50;
-
-      // deselect
+      mosi = 1'b0;
+      spi_clk = 1'b0;
       cs_n = 1'b1;
-      #20;
+      repeat (4) @(posedge sys_clk);
+      rst_n = 1'b1;
+      repeat (4) @(posedge sys_clk);
 
+      // Write 0xD6 to byte address 0x0005 (byte lane 1).
+      header = {1'b1, 15'h0005};
+      start_frame();
+      spi_xfer_byte(header[15:8], rx);
+      spi_xfer_byte(header[7:0], rx);
+      spi_xfer_byte(8'hD6, rx);
+      end_frame();
+      repeat (8) @(posedge sys_clk);
+      #1;
+
+      if (mock_write_count !== 1)
+         $fatal(1, "expected one BRAM write, got %0d", mock_write_count);
+      if (last_write_addr !== 32'h0000_0005)
+         $fatal(1, "wrong write address: 0x%08h", last_write_addr);
+      if (last_write_web !== 4'b0010)
+         $fatal(1, "wrong write byte-enable: %b", last_write_web);
+      if (last_write_data !== 32'h0000_D600)
+         $fatal(1, "wrong write data lanes: 0x%08h", last_write_data);
+
+      // A read command is followed by a separate 8-clock response frame.
+      // The mock returns the same word for every address.
+      header = {1'b0, 15'h0002};
+      start_frame();
+      spi_xfer_byte(header[15:8], rx);
+      spi_xfer_byte(header[7:0], rx);
+      end_frame();
+      repeat (8) @(posedge sys_clk);
+      #1;
+
+      if (mock_read_count !== 1)
+         $fatal(1, "expected one BRAM read, got %0d", mock_read_count);
+
+      start_frame();
+      spi_xfer_byte(8'h00, rx);
+      end_frame();
+
+      if (rx !== 8'hC3)
+         $fatal(1, "read address 0x0002 returned 0x%02h, expected 0xC3", rx);
+      if (mock_read_count !== 1)
+         $fatal(1, "response frame retriggered BRAM read");
+
+      $display("PASS: SPI write lane/address/data and fixed-word read response");
       $finish;
    end
-
-   // print signal state on every clock edge so you can watch it change
-   always @(posedge clk) begin
-      $display("t=%0t rst_n=%b cs_n=%b mosi=%b miso=%b", $time, rst_n, cs_n, mosi, miso);
-   end
-
 endmodule

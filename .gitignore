@@ -1,5 +1,11 @@
-custom_ip/obj_dir
+custom_ip/obj_dir*
 .Xil/
 devicetree/sdt_out/
-devicetree/overlay/*.dtbo
 fpga/fpga*
+**/target/
+*.vcd
+*.bit
+*.xsa
+*.dtbo
+fpga/psu_init*
+devicetree/pmufw_build/io_fun_platform/hw/sdt/psu_init*

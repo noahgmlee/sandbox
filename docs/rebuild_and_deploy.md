@@ -26,5 +26,31 @@ design) to a running app on the KR260.
    ```
    ./deploy.sh user@host
    ```
-   Pushes the app bundle + python test/fix scripts, reloads the app via
-   `xmutil`, re-applies the SPI1 MISO MIO-mux fix, and verifies device nodes.
+   Cross-builds `axi_bram_rw` for `aarch64-unknown-linux-gnu`, pushes the app
+   bundle and binary, installs the tool at `/usr/local/bin/axi_bram_rw`,
+   installs the smoke test at `/usr/local/bin/axi_bram_smoke`,
+   reloads the app via `xmutil`, reapplies the SPI1 MISO MIO-mux fix, and
+   verifies device nodes. The Rust target and cross-linker must be installed
+   on the build machine.
+
+5. **Use the Rust BRAM tool** (run with `sudo` for `/dev/mem` or SPI access):
+   ```
+   sudo axi_bram_rw devmem read 0x0
+   sudo axi_bram_rw devmem read8 0x1
+   sudo axi_bram_rw devmem write 0x0 0x12345678
+   sudo axi_bram_rw spi read 0x0002
+   sudo axi_bram_rw spi write 0x0005 0xD6
+   ```
+   SPI reads use a 16-clock read command followed by a separate one-byte
+   response frame after a 1 ms turnaround delay. SPI addresses are 15-bit byte
+   addresses; `devmem` offsets are byte offsets from the BRAM base address.
+   Run `sudo axi_bram_smoke` to test devmem-to-devmem, devmem-to-SPI,
+   SPI-to-devmem, and SPI-to-SPI transfers. By default it overwrites the
+   16-byte region at offset `0x100`; pass a different aligned hexadecimal
+   offset to select another scratch region (for example,
+   `sudo axi_bram_smoke 0x200`).
+
+6. **Run the HDL testbench** from `custom_ip/` with `make`. It uses
+   `mock_bram.sv`, which returns a fixed 32-bit word for every read and records
+   write address/data/byte-enable for the testbench assertions. The waveform is
+   written to `custom_ip/obj_dir/tb_spi.vcd`.

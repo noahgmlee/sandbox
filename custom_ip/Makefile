@@ -1,10 +1,13 @@
 TOP        := tb_spi
-SOURCES    := spi.sv tb_spi.sv
+SOURCES    := spi.sv ram_arbiter.sv mock_bram.sv tb_spi.sv
 OBJ_DIR    := obj_dir
 SIM        := $(OBJ_DIR)/V$(TOP)
-VCD        := $(TOP).vcd
+VCD        := $(OBJ_DIR)/$(TOP).vcd
+ARB_TOP    := tb_ram_arbiter
+ARB_OBJ_DIR := obj_dir_ram_arbiter
+ARB_SIM    := $(ARB_OBJ_DIR)/V$(ARB_TOP)
 
-.PHONY: all sim gui clean
+.PHONY: all sim sim-ram-arbiter gui clean
 
 all: sim
 
@@ -12,12 +15,18 @@ all: sim
 sim: $(SIM)
 	./$(SIM)
 
+sim-ram-arbiter: $(ARB_SIM)
+	./$(ARB_SIM)
+
 $(SIM): $(SOURCES)
 	verilator --binary --trace $(SOURCES) --top-module $(TOP) -Wno-fatal -Mdir $(OBJ_DIR)
+
+$(ARB_SIM): ram_arbiter.sv tb_ram_arbiter.sv
+	verilator --binary --trace $^ --top-module $(ARB_TOP) -Wno-fatal -Mdir $(ARB_OBJ_DIR)
 
 # Run the sim (if needed) then open the waveform in GTKWave
 gui: sim
 	gtkwave $(VCD) &
 
 clean:
-	rm -rf $(OBJ_DIR) $(VCD)
+	rm -rf $(OBJ_DIR) $(ARB_OBJ_DIR)

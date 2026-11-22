@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys the spi_test PL app bundle + python test/fix scripts to a KR260
+# Deploys the spi_test PL app bundle + Rust tool + MIO fix script to a KR260
 # board and reloads the app. Takes the SSH target as an argument so no
 # board hostname/IP is ever hardcoded into this repo.
 #
@@ -9,7 +9,7 @@
 # What it does:
 #   1. Copies the app bundle (bitstream, devicetree overlay, shell.json)
 #      from devicetree/app/spi_test/ to the board's /lib/firmware/xilinx/spi_test/
-#   2. Copies python/*.py to the board (for ad-hoc testing over ssh)
+#   2. Builds and installs the Rust BRAM tool; copies the SPI MIO fix script
 #   3. unloadapp's any current app, installs the new bundle, loadapp's it
 #   4. Re-applies the live SPI1 MISO MIO-mux fix (python/fix_spi1_miso_mux.py)
 #      -- this is reset by FSBL on every cold boot, so it always needs to
@@ -26,15 +26,26 @@ TARGET="$1"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$SCRIPT_DIR/devicetree/app/spi_test"
 PYTHON_DIR="$SCRIPT_DIR/python"
+RUST_MANIFEST="$SCRIPT_DIR/axi_bram_rw/Cargo.toml"
+RUST_TARGET="aarch64-unknown-linux-gnu"
+RUST_BINARY="$SCRIPT_DIR/axi_bram_rw/target/$RUST_TARGET/release/axi_bram_rw"
+SMOKE_TEST="$SCRIPT_DIR/axi_bram_rw/smoke_test.sh"
 REMOTE_STAGING="/tmp/spi_test_deploy"
 REMOTE_APP_DIR="/lib/firmware/xilinx/spi_test"
-REMOTE_PYTHON_DIR="/tmp"
+REMOTE_TOOL="/usr/local/bin/axi_bram_rw"
+REMOTE_SMOKE_TEST="/usr/local/bin/axi_bram_smoke"
+REMOTE_MIO_FIX="/tmp/fix_spi1_miso_mux.py"
 
 echo "==> Staging files to $TARGET:$REMOTE_STAGING"
+echo "==> Building axi_bram_rw for $RUST_TARGET"
+cargo build --release --target "$RUST_TARGET" --manifest-path "$RUST_MANIFEST"
+
 ssh "$TARGET" "mkdir -p $REMOTE_STAGING"
 scp "$APP_DIR/spi_test.bit" "$APP_DIR/spi_test.dtbo" "$APP_DIR/shell.json" \
     "$TARGET:$REMOTE_STAGING/"
-scp "$PYTHON_DIR"/*.py "$TARGET:$REMOTE_PYTHON_DIR/"
+scp "$RUST_BINARY" "$TARGET:$REMOTE_STAGING/axi_bram_rw"
+scp "$SMOKE_TEST" "$TARGET:$REMOTE_STAGING/axi_bram_smoke"
+scp "$PYTHON_DIR/fix_spi1_miso_mux.py" "$TARGET:$REMOTE_STAGING/"
 
 echo "==> Installing app bundle and reloading"
 # cdns-spi reads the SPI1 master's num-cs (chip-select count) from the
@@ -51,15 +62,20 @@ ssh "$TARGET" "
     sudo xmutil unloadapp 2>&1 || true
     sudo mkdir -p $REMOTE_APP_DIR
     sudo cp $REMOTE_STAGING/spi_test.bit $REMOTE_STAGING/spi_test.dtbo $REMOTE_STAGING/shell.json $REMOTE_APP_DIR/
+    sudo install -m 0755 $REMOTE_STAGING/axi_bram_rw $REMOTE_TOOL
+    sudo install -m 0755 $REMOTE_STAGING/axi_bram_smoke $REMOTE_SMOKE_TEST
+    sudo install -m 0644 $REMOTE_STAGING/fix_spi1_miso_mux.py $REMOTE_MIO_FIX
     sudo xmutil loadapp spi_test
     sudo sh -c 'echo ff050000.spi > /sys/bus/platform/drivers/cdns-spi/bind'
 "
 
 echo "==> Re-applying SPI1 MISO MIO-mux fix"
-ssh "$TARGET" "sudo python3 $REMOTE_PYTHON_DIR/fix_spi1_miso_mux.py"
+ssh "$TARGET" "sudo python3 $REMOTE_MIO_FIX"
 
 echo "==> Verifying device nodes"
 ssh "$TARGET" "ls /sys/bus/spi/devices/ /dev/spidev* 2>&1"
 
 echo "==> Done. Run the test with:"
-echo "    ssh $TARGET \"cd $REMOTE_PYTHON_DIR && sudo python3 test_spi.py\""
+echo "    ssh $TARGET \"sudo $REMOTE_SMOKE_TEST\""
+echo "    ssh $TARGET \"sudo $REMOTE_TOOL devmem read 0x0\""
+echo "    ssh $TARGET \"sudo $REMOTE_TOOL spi read 0x0\""
