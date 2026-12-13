@@ -6,11 +6,13 @@ module spi_device(
    input spi_clk,
    input cs_n, // active low chip select
    input sys_clk,
-   input [31:0] bram_rd,
+   // ram_arbiter client port
+   output reg ram_req,         // held high until ram_valid
+   input ram_valid,            // 1-cycle completion pulse from arbiter
+   input [31:0] ram_rd_data,   // arbiter data_resp for this client
    output [31:0] addr,
    output [31:0] wr_data,
    output [3:0] wr_en,
-   output reg ram_en,
    output miso
 );
 
@@ -140,7 +142,6 @@ assign wr_en = !wr_op ? 4'b0000 :
 // Sequential logic
 // CDC flops
 reg execute_op_prev;
-reg ram_en_prev;
 always_ff @(posedge sys_clk or negedge rst_n) begin
    if (!rst_n) begin
       wr_op_cdc_int <= 1'b0;
@@ -148,39 +149,36 @@ always_ff @(posedge sys_clk or negedge rst_n) begin
       execute_op_cdc_int <= 1'b0;
       execute_op_cdc <= 1'b0;
       execute_op_prev <= 1'b0;
-      ram_en_prev <= 1'b0;
    end else begin
       wr_op_cdc_int <= wr_op;
       wr_op_cdc <= wr_op_cdc_int;
       execute_op_cdc_int <= execute_op;
       execute_op_cdc <= execute_op_cdc_int;
       execute_op_prev <= execute_op_cdc;
-      ram_en_prev <= ram_en;
    end
 end
 
-// state logic
-always_ff @(posedge sys_clk) begin
-   if (execute_op_cdc & !execute_op_prev) begin
-      if (wr_op_cdc) begin
-         ram_en <= 1'b1;
-      end else begin
-         ram_en <= 1'b1;
+// Arbiter request/response
+// Raise ram_req on the synchronized execute edge, hold it until the
+// arbiter returns valid, then latch the selected byte for MISO.
+always_ff @(posedge sys_clk or negedge rst_n) begin
+   if (!rst_n) begin
+      ram_req <= 1'b0;
+      int_miso <= 8'h00;
+   end else begin
+      if (execute_op_cdc & !execute_op_prev) begin
+         ram_req <= 1'b1;
+      end else if (ram_valid) begin
+         ram_req <= 1'b0;
       end
-   end
-   if (ram_en_prev & !ram_en) begin
-      if (address[1:0] == 2'b00) begin
-         int_miso <= bram_rd[7:0];
-      end else if (address[1:0] == 2'b01) begin
-         int_miso <= bram_rd[15:8];
-      end else if (address[1:0] == 2'b10) begin
-         int_miso <= bram_rd[23:16];
-      end else if (address[1:0] == 2'b11) begin
-         int_miso <= bram_rd[31:24];
+      if (ram_valid) begin
+         case (address[1:0])
+            2'b00: int_miso <= ram_rd_data[7:0];
+            2'b01: int_miso <= ram_rd_data[15:8];
+            2'b10: int_miso <= ram_rd_data[23:16];
+            2'b11: int_miso <= ram_rd_data[31:24];
+         endcase
       end
-   end
-   if (ram_en) begin
-      ram_en <= 1'b0;
    end
 end
 

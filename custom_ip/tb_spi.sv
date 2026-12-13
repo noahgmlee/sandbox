@@ -8,11 +8,20 @@ module tb_spi;
    logic        spi_clk;
    logic        sys_clk;
    logic        cs_n;
+   localparam int CLIENTS = 3;
+   localparam int SPI_CLIENT = 0;
+
    wire [31:0]  bram_rd;
    wire [31:0]  addr;
    wire [31:0]  wr_data;
    wire [3:0]   wr_en;
    wire         ram_en;
+   wire [31:0]  ram_addr;
+   wire [31:0]  ram_din;
+   wire [3:0]   ram_web;
+   wire         spi_req;
+   wire [CLIENTS-1:0]        arb_valid;
+   wire [CLIENTS-1:0][31:0]  arb_data_resp;
    wire         miso;
    wire [31:0]  mock_read_count;
    wire [31:0]  mock_write_count;
@@ -29,21 +38,39 @@ module tb_spi;
       .spi_clk (spi_clk),
       .cs_n    (cs_n),
       .sys_clk (sys_clk),
-      .bram_rd (bram_rd),
+      .ram_req     (spi_req),
+      .ram_valid   (arb_valid[SPI_CLIENT]),
+      .ram_rd_data (arb_data_resp[SPI_CLIENT]),
       .addr    (addr),
       .wr_data (wr_data),
       .wr_en   (wr_en),
-      .ram_en  (ram_en),
       .miso    (miso)
+   );
+
+   // SPI is client 0; the other clients are idle.
+   ram_arbiter #(.CLIENTS(CLIENTS)) arb (
+      .clk       (sys_clk),
+      .rst_n     (rst_n),
+      .we        ({ {(CLIENTS-1){4'b0}},  wr_en   }),
+      .datai     ({ {(CLIENTS-1){32'b0}}, wr_data }),
+      .req       ({ {(CLIENTS-1){1'b0}},  spi_req }),
+      .addr      ({ {(CLIENTS-1){32'b0}}, addr    }),
+      .valid     (arb_valid),
+      .data_resp (arb_data_resp),
+      .addr_out  (ram_addr),
+      .data_out  (ram_din),
+      .we_out    (ram_web),
+      .data_in   (bram_rd),
+      .ram_en    (ram_en)
    );
 
    mock_bram ram (
       .clk             (sys_clk),
       .rst_n           (rst_n),
       .en              (ram_en),
-      .addr            (addr),
-      .din             (wr_data),
-      .web             (wr_en),
+      .addr            (ram_addr),
+      .din             (ram_din),
+      .web             (ram_web),
       .dout            (bram_rd),
       .read_count      (mock_read_count),
       .write_count     (mock_write_count),
@@ -104,7 +131,7 @@ module tb_spi;
       spi_xfer_byte(header[7:0], rx);
       spi_xfer_byte(8'hD6, rx);
       end_frame();
-      repeat (8) @(posedge sys_clk);
+      repeat (16) @(posedge sys_clk);
       #1;
 
       if (mock_write_count !== 1)
@@ -123,7 +150,7 @@ module tb_spi;
       spi_xfer_byte(header[15:8], rx);
       spi_xfer_byte(header[7:0], rx);
       end_frame();
-      repeat (8) @(posedge sys_clk);
+      repeat (16) @(posedge sys_clk);
       #1;
 
       if (mock_read_count !== 1)

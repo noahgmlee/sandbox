@@ -71,7 +71,7 @@ always_comb begin
             next_arbiter_state = REQ_PENDING;
             ram_en_int = 1'b1;
          end else begin
-            if (next_client_id == CLIENTS) begin
+            if (next_client_id == (CLIENTS - 1)) begin
                next_client_id = 0;
             end else begin
                next_client_id = next_client_id + 1;
