@@ -37,8 +37,6 @@ reg [31:0] bit_count;
 
 // Nets & Defs SYS clk.
 //
-reg wr_op_cdc_int;
-reg wr_op_cdc;
 reg execute_op_cdc_int;
 reg execute_op_cdc;
 
@@ -144,14 +142,10 @@ assign wr_en = !wr_op ? 4'b0000 :
 reg execute_op_prev;
 always_ff @(posedge sys_clk or negedge rst_n) begin
    if (!rst_n) begin
-      wr_op_cdc_int <= 1'b0;
-      wr_op_cdc <= 1'b0;
       execute_op_cdc_int <= 1'b0;
       execute_op_cdc <= 1'b0;
       execute_op_prev <= 1'b0;
    end else begin
-      wr_op_cdc_int <= wr_op;
-      wr_op_cdc <= wr_op_cdc_int;
       execute_op_cdc_int <= execute_op;
       execute_op_cdc <= execute_op_cdc_int;
       execute_op_prev <= execute_op_cdc;

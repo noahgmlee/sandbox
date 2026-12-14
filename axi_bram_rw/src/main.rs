@@ -1,4 +1,5 @@
 mod devmem;
+mod i2c;
 mod spi;
 
 use std::env;
@@ -11,6 +12,8 @@ fn usage() -> &'static str {
   axi_bram_rw devmem write <aligned_offset_hex> <value_hex>
   axi_bram_rw spi read  <byte_address_hex>
   axi_bram_rw spi write <byte_address_hex> <byte_hex>
+  axi_bram_rw i2c read  <byte_address_hex>
+  axi_bram_rw i2c write <byte_address_hex> <byte_hex>
 
 Legacy devmem aliases:
   axi_bram_rw read  <aligned_offset_hex>
@@ -38,7 +41,7 @@ fn run() -> Result<(), String> {
         return Err(usage().to_string());
     }
 
-    let (transport, operation, rest) = if args[0] == "spi" || args[0] == "devmem" {
+    let (transport, operation, rest) = if args[0] == "spi" || args[0] == "i2c" || args[0] == "devmem" {
         if args.len() < 2 {
             return Err(usage().to_string());
         }
@@ -88,6 +91,20 @@ fn run() -> Result<(), String> {
                 .map_err(|_| format!("byte value does not fit in 8 bits: {value}"))?;
             spi::write_byte(address, value).map_err(|error| error.to_string())?;
             println!("wrote 0x{value:02X} to byte address 0x{address:04X} (SPI)");
+        }
+        ("i2c", "read", [address]) => {
+            let address = u16::try_from(parse_hex(address)?)
+                .map_err(|_| format!("I2C address exceeds 0x{:04X}", i2c::MAX_ADDRESS))?;
+            let value = i2c::read_byte(address).map_err(|error| error.to_string())?;
+            println!("[0x{address:04X}] = 0x{value:02X} (I2C)");
+        }
+        ("i2c", "write", [address, value]) => {
+            let address = u16::try_from(parse_hex(address)?)
+                .map_err(|_| format!("I2C address exceeds 0x{:04X}", i2c::MAX_ADDRESS))?;
+            let value = u8::try_from(parse_hex(value)?)
+                .map_err(|_| format!("byte value does not fit in 8 bits: {value}"))?;
+            i2c::write_byte(address, value).map_err(|error| error.to_string())?;
+            println!("wrote 0x{value:02X} to byte address 0x{address:04X} (I2C)");
         }
         _ => return Err(usage().to_string()),
     }

@@ -45,7 +45,7 @@ scp "$APP_DIR/spi_test.bit" "$APP_DIR/spi_test.dtbo" "$APP_DIR/shell.json" \
     "$TARGET:$REMOTE_STAGING/"
 scp "$RUST_BINARY" "$TARGET:$REMOTE_STAGING/axi_bram_rw"
 scp "$SMOKE_TEST" "$TARGET:$REMOTE_STAGING/axi_bram_smoke"
-scp "$PYTHON_DIR/fix_spi1_miso_mux.py" "$TARGET:$REMOTE_STAGING/"
+scp "$PYTHON_DIR/fix_spi1_miso_mux.py" "$PYTHON_DIR/release_i2c0_reset.py" "$TARGET:$REMOTE_STAGING/"
 
 echo "==> Installing app bundle and reloading"
 # cdns-spi reads the SPI1 master's num-cs (chip-select count) from the
@@ -65,6 +65,7 @@ ssh "$TARGET" "
     sudo install -m 0755 $REMOTE_STAGING/axi_bram_rw $REMOTE_TOOL
     sudo install -m 0755 $REMOTE_STAGING/axi_bram_smoke $REMOTE_SMOKE_TEST
     sudo install -m 0644 $REMOTE_STAGING/fix_spi1_miso_mux.py $REMOTE_MIO_FIX
+    sudo python3 $REMOTE_STAGING/release_i2c0_reset.py
     sudo xmutil loadapp spi_test
     sudo sh -c 'echo ff050000.spi > /sys/bus/platform/drivers/cdns-spi/bind'
 "
@@ -73,9 +74,10 @@ echo "==> Re-applying SPI1 MISO MIO-mux fix"
 ssh "$TARGET" "sudo python3 $REMOTE_MIO_FIX"
 
 echo "==> Verifying device nodes"
-ssh "$TARGET" "ls /sys/bus/spi/devices/ /dev/spidev* 2>&1"
+ssh "$TARGET" "ls /sys/bus/spi/devices/ /dev/spidev* 2>&1; ls -d /sys/bus/platform/devices/ff020000.i2c/i2c-* 2>&1"
 
 echo "==> Done. Run the test with:"
 echo "    ssh $TARGET \"sudo $REMOTE_SMOKE_TEST\""
 echo "    ssh $TARGET \"sudo $REMOTE_TOOL devmem read 0x0\""
 echo "    ssh $TARGET \"sudo $REMOTE_TOOL spi read 0x0\""
+echo "    ssh $TARGET \"sudo $REMOTE_TOOL i2c read 0x0\""

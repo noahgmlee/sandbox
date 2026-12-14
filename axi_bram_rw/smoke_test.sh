@@ -6,7 +6,7 @@ BASE_OFFSET="${1:-0x100}"
 BRAM_SIZE=0x4000
 
 if [[ $EUID -ne 0 ]]; then
-    echo "Run this script with sudo; it needs /dev/mem and spidev access." >&2
+    echo "Run this script with sudo; it needs /dev/mem, spidev and i2c-dev access." >&2
     exit 1
 fi
 
@@ -18,8 +18,8 @@ fi
 digits="${BASE_OFFSET#0x}"
 digits="${digits#0X}"
 base=$((16#$digits))
-if (( base % 4 != 0 || base + 0x10 > BRAM_SIZE )); then
-    echo "Base offset must be 4-byte aligned and leave 16 bytes within BRAM." >&2
+if (( base % 4 != 0 || base + 0x20 > BRAM_SIZE )); then
+    echo "Base offset must be 4-byte aligned and leave 32 bytes within BRAM." >&2
     exit 2
 fi
 
@@ -51,8 +51,8 @@ check_equal() {
     echo "PASS: $label = 0x$actual"
 }
 
-echo "Testing BRAM bytes at offsets $(hex_offset "$base") through $(hex_offset "$((base + 15))")."
-echo "These 16 bytes will be overwritten."
+echo "Testing BRAM bytes at offsets $(hex_offset "$base") through $(hex_offset "$((base + 31))")."
+echo "These 32 bytes will be overwritten."
 
 # devmem write/read, then verify every byte through SPI (little-endian lanes).
 "$TOOL" devmem write "$(hex_offset "$base")" 0x11223344
@@ -86,5 +86,37 @@ check_equal "SPI read after SPI word write, lane 0" 91 \
     "$(read_value spi read "$(hex_offset "$((base + 12))")")"
 check_equal "SPI read after SPI word write, lane 3" C4 \
     "$(read_value spi read "$(hex_offset "$((base + 15))")")"
+
+# devmem write, then verify every byte through I2C (little-endian lanes).
+"$TOOL" devmem write "$(hex_offset "$((base + 16))")" 0x55667788
+check_equal "I2C read byte 16" 88 "$(read_value i2c read "$(hex_offset "$((base + 16))")")"
+check_equal "I2C read byte 17" 77 "$(read_value i2c read "$(hex_offset "$((base + 17))")")"
+check_equal "I2C read byte 18" 66 "$(read_value i2c read "$(hex_offset "$((base + 18))")")"
+check_equal "I2C read byte 19" 55 "$(read_value i2c read "$(hex_offset "$((base + 19))")")"
+
+# I2C changes one byte in a word initialized/read through devmem.
+"$TOOL" devmem write "$(hex_offset "$((base + 20))")" 0x10203040
+"$TOOL" i2c write "$(hex_offset "$((base + 22))")" 0xEE
+check_equal "devmem read after I2C byte write" 10EE3040 \
+    "$(read_value devmem read "$(hex_offset "$((base + 20))")")"
+check_equal "I2C read after I2C byte write" EE \
+    "$(read_value i2c read "$(hex_offset "$((base + 22))")")"
+
+# I2C writes all byte lanes; devmem and SPI read them back.
+"$TOOL" i2c write "$(hex_offset "$((base + 24))")" 0x91
+"$TOOL" i2c write "$(hex_offset "$((base + 25))")" 0xA2
+"$TOOL" i2c write "$(hex_offset "$((base + 26))")" 0xB3
+"$TOOL" i2c write "$(hex_offset "$((base + 27))")" 0xC4
+check_equal "devmem read after I2C word write" C4B3A291 \
+    "$(read_value devmem read "$(hex_offset "$((base + 24))")")"
+check_equal "SPI read after I2C word write, lane 0" 91 \
+    "$(read_value spi read "$(hex_offset "$((base + 24))")")"
+check_equal "I2C read after I2C word write, lane 3" C4 \
+    "$(read_value i2c read "$(hex_offset "$((base + 27))")")"
+
+# SPI writes a byte; I2C reads it.
+"$TOOL" spi write "$(hex_offset "$((base + 28))")" 0x5A
+check_equal "I2C read after SPI byte write" 5A \
+    "$(read_value i2c read "$(hex_offset "$((base + 28))")")"
 
 echo "All BRAM transport smoke tests passed."

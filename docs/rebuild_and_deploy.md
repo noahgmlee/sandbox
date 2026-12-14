@@ -1,7 +1,7 @@
 # Rebuild & Deploy Pipeline
 
 Steps to go from a rebuilt `io_fun.xsa` (after changing the Vivado block
-design) to a running app on the KR260.
+design) to a running app on the KR260. `./redeploy.sh user@host` runs steps 1-4.
 
 1. **Regenerate the System Device Tree** from the new XSA:
    ```
@@ -40,13 +40,19 @@ design) to a running app on the KR260.
    sudo axi_bram_rw devmem write 0x0 0x12345678
    sudo axi_bram_rw spi read 0x0002
    sudo axi_bram_rw spi write 0x0005 0xD6
+   sudo axi_bram_rw i2c read 0x0002
+   sudo axi_bram_rw i2c write 0x0005 0xD6
    ```
+   I2C uses the PS I2C0 controller (`ff020000.i2c`, enabled by the overlay)
+   at slave address 0x50 and 100 kHz. A write sends `{1, addr[14:8]}`,
+   `addr[7:0]`, data; a read sends `{0, addr[14:8]}`, `addr[7:0]`, then reads
+   one byte in a second transaction.
    SPI reads use a 16-clock read command followed by a separate one-byte
    response frame after a 1 ms turnaround delay. SPI addresses are 15-bit byte
    addresses; `devmem` offsets are byte offsets from the BRAM base address.
    Run `sudo axi_bram_smoke` to test devmem-to-devmem, devmem-to-SPI,
-   SPI-to-devmem, and SPI-to-SPI transfers. By default it overwrites the
-   16-byte region at offset `0x100`; pass a different aligned hexadecimal
+   SPI-to-devmem, and SPI-to-SPI transfers, then the same through I2C. By
+   default it overwrites the 32-byte region at offset `0x100`; pass a different aligned hexadecimal
    offset to select another scratch region (for example,
    `sudo axi_bram_smoke 0x200`).
 

@@ -37,6 +37,12 @@
 	};
 };
 
+&i2c0 {
+	status = "okay";
+	clock-frequency = <100000>;
+	power-domains = <&zynqmp_firmware 38>;
+};
+
 /* Our minimal &spi1-only overlay never brought in the PL fabric clock /
    AXI-firewall ("decouple") bridge nodes that Xilinx's own sdtgen-generated
    pl.dtsi defines for the dynamic region (devicetree/sdt_out/pl.dtsi,
