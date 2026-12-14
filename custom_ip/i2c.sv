@@ -41,7 +41,7 @@ reg [63:0] bit_count;
 reg stretch_n; // perform register interaction in one transfer - stretch the clock until the arbiter is finished
 reg stretch_due;
 reg tx_n;
-reg ack_due; // active low ack
+reg ack_due;
 reg ack_n;
 reg latch_addr;
 reg clr;
@@ -115,7 +115,7 @@ always_ff @(negedge scl or negedge rst_n) begin
     tx_n <= 1'b1;
     rd_ptr <= 3'd7;
   end else begin       
-    ack_n <= ack_due;
+    ack_n <= !ack_due;
     if (i2c_state == READING && !bit_count[16]) begin
       tx_n <= int_data[rd_ptr];
       rd_ptr <= rd_ptr - 3'd1;
@@ -141,7 +141,7 @@ assign execute_op = !stretch_n;
 // COMBO
 //
 always_comb begin
-  ack_due = 1'b1;
+  ack_due = 1'b0;
   stretch_due = 1'b0;
   clr = 1'b0;
   latch_addr = 1'b0;
@@ -156,7 +156,7 @@ always_comb begin
     end
     RECV_OP: begin
       if (bit_count[7] & !bit_count[8]) begin
-        ack_due = 1'b0;
+        ack_due = 1'b1;
         if (!data[0]) begin // check wr bit
           next_i2c_state = RECV_ADDRESS;
         end else begin
@@ -166,9 +166,9 @@ always_comb begin
     end
     RECV_ADDRESS: begin
       if (bit_count[16] & !bit_count[17]) begin
-        ack_due = 1'b0; // one cycle ack pulse
+        ack_due = 1'b1; // one cycle ack pulse
       end else if (bit_count[25] & !bit_count[26]) begin
-        ack_due = 1'b0;
+        ack_due = 1'b1;
         latch_addr = 1'b1;
         if (data[15]) begin
           next_i2c_state = RECV_DATA;
@@ -179,7 +179,7 @@ always_comb begin
     end
     RECV_DATA: begin
       if (bit_count[34] & !bit_count[35]) begin
-        ack_due = 1'b0; // one cycle ack pulse
+        ack_due = 1'b1; // one cycle ack pulse
         next_i2c_state = PENDING_TX;
       end
     end
